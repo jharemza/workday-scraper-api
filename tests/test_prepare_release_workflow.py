@@ -1,0 +1,65 @@
+from pathlib import Path
+
+import yaml
+
+
+WORKFLOW_PATH = (
+    Path(__file__).parents[1] / ".github" / "workflows" / "prepare-release.yml"
+)
+
+
+def load_workflow():
+    with WORKFLOW_PATH.open(encoding="utf-8") as workflow_file:
+        return yaml.safe_load(workflow_file)
+
+
+def workflow_step(workflow, name):
+    return next(
+        step
+        for step in workflow["jobs"]["prepare"]["steps"]
+        if step.get("name") == name
+    )
+
+
+def test_prepare_release_is_manual_and_creates_no_tag_or_release():
+    workflow = load_workflow()
+    source = WORKFLOW_PATH.read_text(encoding="utf-8")
+
+    assert "workflow_dispatch" in source
+    assert "push:" not in source
+    assert "git tag" not in source
+    assert "gh release create" not in source
+    assert "HEAD:main" not in source
+    assert workflow["permissions"] == {"contents": "write", "pull-requests": "write"}
+
+
+def test_prepare_release_validates_metadata_and_fails_on_existing_release_state():
+    workflow = load_workflow()
+    validation = workflow_step(
+        workflow, "Validate requested version and release state"
+    )["run"]
+
+    assert "scripts/release_version.py validate" in validation
+    assert "scripts/release_version.py require-greater" in validation
+    assert "git ls-remote --exit-code --tags" in validation
+    assert "gh release view" in validation
+    assert "git rev-parse origin/main" in validation
+
+
+def test_prepare_release_reuses_one_branch_and_one_open_pull_request():
+    workflow = load_workflow()
+    source = WORKFLOW_PATH.read_text(encoding="utf-8")
+    branch = workflow_step(workflow, "Create or refresh release-preparation branch")[
+        "run"
+    ]
+    pull_request = workflow_step(
+        workflow, "Create or update release-preparation pull request"
+    )["run"]
+
+    assert "branch=release/version-$REQUESTED_VERSION" in source
+    assert "git switch --force-create" in branch
+    assert "--force-with-lease=refs/heads/$BRANCH" in branch
+    assert 'git push "${LEASE[@]}" origin' in branch
+    assert "gh pr list --base main --head" in pull_request
+    assert "gh pr edit" in pull_request
+    assert "gh pr create --base main --head" in pull_request

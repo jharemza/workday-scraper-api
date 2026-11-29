@@ -197,23 +197,28 @@ pytest --cov=app --cov-report=xml tests/
 
 ## Release Versioning
 
-Git tags are the authoritative version source for releases. Keep the project metadata
-version in `pyproject.toml` semver-aligned with the current release, but do not use it
-to create or infer release tags.
+`pyproject.toml` is the authoritative project-version field. A reviewed version
+preparation PR keeps it aligned with the Git tag, generated changelog section, and
+GitHub Release.
 
-The `Release Changelog` workflow runs when a `vMAJOR.MINOR.PATCH` tag is pushed,
-or when an operator starts the workflow manually with an existing semantic version
-tag. The workflow validates that tag, generates or reuses the matching
-`CHANGELOG.md` section, commits a newly generated changelog update back to `main`,
-and creates the GitHub Release if one does not already exist.
+Run **Prepare Release Version** manually from GitHub Actions with an approved
+`MAJOR.MINOR.PATCH` value. It validates the requested version, creates or updates
+one `release/version-X.Y.Z` PR, and never tags, merges, or releases. After that PR
+is reviewed and merged, create and push its matching `vMAJOR.MINOR.PATCH` tag.
+
+The `Release Changelog` workflow runs when that tag is pushed (or manually for an
+existing tag during recovery). It rejects a tag whose tagged `pyproject.toml`
+version differs, then generates or reuses the matching `CHANGELOG.md` section and
+creates the GitHub Release if one does not already exist.
 
 To cut a release:
 
 1. Confirm `main` contains the intended changes and CI is green.
-2. Create and push a semantic version tag, for example `v0.6.0`.
-3. Wait for the release workflow to generate or reuse the matching `CHANGELOG.md`
-   section.
-4. Confirm the workflow published a GitHub Release with the same tag.
+2. Run **Prepare Release Version** for the approved version, such as `0.7.0`.
+3. Review and merge its version-bump PR.
+4. Verify merged metadata, create and push the matching semantic version tag.
+5. Confirm the release workflow generated/reused the matching changelog section
+   and published the GitHub Release.
 
 If release state is partial or inconsistent, first identify the intended tag and make
 sure that tag exists on GitHub. Then rerun the release workflow manually with that
