@@ -6,6 +6,7 @@ import yaml
 WORKFLOW_PATH = (
     Path(__file__).parents[1] / ".github" / "workflows" / "prepare-release.yml"
 )
+CI_WORKFLOW_PATH = Path(__file__).parents[1] / ".github" / "workflows" / "ci.yml"
 
 
 def load_workflow():
@@ -30,7 +31,58 @@ def test_prepare_release_is_manual_and_creates_no_tag_or_release():
     assert "git tag" not in source
     assert "gh release create" not in source
     assert "HEAD:main" not in source
-    assert workflow["permissions"] == {"contents": "write", "pull-requests": "write"}
+    assert workflow["permissions"] == {"contents": "read"}
+
+
+def test_release_app_token_is_created_before_checkout_with_scoped_permissions():
+    workflow = load_workflow()
+    steps = workflow["jobs"]["prepare"]["steps"]
+    token_index = next(
+        index for index, step in enumerate(steps) if step.get("id") == "app-token"
+    )
+    checkout_index = next(
+        index
+        for index, step in enumerate(steps)
+        if step.get("name") == "Check out latest main"
+    )
+    token_step = steps[token_index]
+    checkout = steps[checkout_index]
+
+    assert token_index < checkout_index
+    assert token_step["uses"] == "actions/create-github-app-token@v3"
+    assert token_step["with"] == {
+        "client-id": "${{ vars.RELEASE_APP_CLIENT_ID }}",
+        "private-key": "${{ secrets.RELEASE_APP_PRIVATE_KEY }}",
+        "owner": "${{ github.repository_owner }}",
+        "repositories": "workday-scraper-api",
+        "permission-contents": "write",
+        "permission-pull-requests": "write",
+    }
+    assert checkout["with"]["token"] == "${{ steps.app-token.outputs.token }}"
+
+
+def test_release_workflow_cli_uses_short_lived_app_token():
+    workflow = load_workflow()
+    token = "${{ steps.app-token.outputs.token }}"
+
+    assert (
+        workflow_step(workflow, "Validate requested version and release state")["env"][
+            "GH_TOKEN"
+        ]
+        == token
+    )
+    assert (
+        workflow_step(workflow, "Create or update release-preparation pull request")[
+            "env"
+        ]["GH_TOKEN"]
+        == token
+    )
+
+
+def test_app_created_release_pr_matches_normal_ci_trigger():
+    ci_source = CI_WORKFLOW_PATH.read_text(encoding="utf-8")
+    assert "pull_request:" in ci_source
+    assert "branches: [main]" in ci_source
 
 
 def test_prepare_release_validates_metadata_and_fails_on_existing_release_state():
@@ -48,7 +100,7 @@ def test_prepare_release_validates_metadata_and_fails_on_existing_release_state(
         workflow_step(workflow, "Validate requested version and release state")["env"][
             "GH_TOKEN"
         ]
-        == "${{ secrets.GITHUB_TOKEN }}"
+        == "${{ steps.app-token.outputs.token }}"
     )
     assert "RELEASE_STATUS" in validation
     assert "HTTP 404" in validation
