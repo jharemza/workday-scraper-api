@@ -1,0 +1,195 @@
+name: Prepare Release Version
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Requested semantic version (for example, 0.7.0)"
+        required: true
+        type: string
+
+concurrency:
+  group: prepare-release-${{ inputs.version }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  prepare:
+    name: Prepare version-bump pull request
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out latest main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate requested version and release state
+        id: version
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          gh auth status
+
+          python scripts/release_version.py validate "$REQUESTED_VERSION"
+          CURRENT_VERSION="$(python scripts/release_version.py project-version)"
+          python scripts/release_version.py require-greater \
+            "$REQUESTED_VERSION" "$CURRENT_VERSION"
+
+          TAG="v$REQUESTED_VERSION"
+          set +e
+          git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>/tmp/tag-check-error
+          TAG_STATUS=$?
+          set -e
+          if [[ "$TAG_STATUS" -eq 0 ]]; then
+            echo "ERROR: $TAG already exists on origin." >&2
+            exit 1
+          fi
+          if [[ "$TAG_STATUS" -ne 2 ]]; then
+            cat /tmp/tag-check-error >&2
+            echo "ERROR: unable to determine whether tag $TAG exists." >&2
+            exit 1
+          fi
+
+          set +e
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" \
+            >/tmp/release-lookup-output 2>/tmp/release-lookup-error
+          RELEASE_STATUS=$?
+          set -e
+          if [[ "$RELEASE_STATUS" -eq 0 ]]; then
+            echo "ERROR: GitHub Release $TAG already exists." >&2
+            exit 1
+          fi
+          if ! rg -q 'HTTP 404|HTTP/2 404|HTTP/1\.1 404|Not Found \(HTTP 404\)' \
+            /tmp/release-lookup-error; then
+            cat /tmp/release-lookup-error >&2
+            echo "ERROR: unable to determine whether GitHub Release $TAG exists." >&2
+            exit 1
+          fi
+
+          git fetch origin main
+          if [[ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]]; then
+            echo "ERROR: release preparation must start from the latest origin/main." >&2
+            exit 1
+          fi
+
+          echo "current=$CURRENT_VERSION" >> "$GITHUB_OUTPUT"
+          echo "requested=$REQUESTED_VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "branch=release/version-$REQUESTED_VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Create or refresh release-preparation branch
+        env:
+          BRANCH: ${{ steps.version.outputs.branch }}
+          REQUESTED_VERSION: ${{ steps.version.outputs.requested }}
+        run: |
+          set -euo pipefail
+
+          # This automation owns only release/version-* branches. Rebuilding the
+          # branch from origin/main makes repeated dispatches deterministic and
+          # cannot write directly to main.
+          if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
+            git fetch origin "$BRANCH:refs/remotes/origin/$BRANCH"
+            git diff --name-only "origin/main...origin/$BRANCH" > /tmp/release-branch-files
+            if [[ "$(cat /tmp/release-branch-files)" != "pyproject.toml" ]]; then
+              echo "ERROR: existing release branch contains unexpected changed files:" >&2
+              cat /tmp/release-branch-files >&2
+              exit 1
+            fi
+
+            git diff --unified=0 "origin/main...origin/$BRANCH" -- pyproject.toml \
+              > /tmp/release-branch-diff
+            if ! python - "$REQUESTED_VERSION" /tmp/release-branch-diff <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          requested, diff_path = sys.argv[1:]
+          diff = Path(diff_path).read_text(encoding="utf-8")
+          removed = re.findall(r'^-version\s*=\s*"([^"]+)"\s*$', diff, re.M)
+          added = re.findall(r'^\+version\s*=\s*"([^"]+)"\s*$', diff, re.M)
+          if len(removed) != 1 or added != [requested]:
+              raise SystemExit(
+                  "ERROR: existing pyproject.toml diff is not exactly one "
+                  "project.version replacement to the requested version."
+              )
+          PY
+            then
+              exit 1
+            fi
+
+            if [[ "$(git rev-list --count "origin/main..origin/$BRANCH")" -ne 1 ]]; then
+              echo "ERROR: existing release branch contains unexpected commits." >&2
+              exit 1
+            fi
+            git show "origin/$BRANCH:pyproject.toml" > /tmp/release-branch-pyproject.toml
+            EXISTING_VERSION="$(python scripts/release_version.py \
+              --pyproject /tmp/release-branch-pyproject.toml project-version)"
+            if [[ "$EXISTING_VERSION" != "$REQUESTED_VERSION" ]]; then
+              echo "ERROR: $BRANCH contains conflicting version $EXISTING_VERSION." >&2
+              exit 1
+            fi
+            LEASE=("--force-with-lease=refs/heads/$BRANCH:$(git rev-parse "origin/$BRANCH")")
+          else
+            LEASE=("--force-with-lease=refs/heads/$BRANCH:")
+          fi
+
+          git switch --force-create "$BRANCH" --no-track origin/main
+          python scripts/release_version.py set-project "$REQUESTED_VERSION"
+          python scripts/release_version.py verify-project "$REQUESTED_VERSION"
+          git diff --check
+
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add pyproject.toml
+          git commit -m "chore: prepare release v$REQUESTED_VERSION"
+          git push "${LEASE[@]}" origin "HEAD:refs/heads/$BRANCH"
+
+      - name: Create or update release-preparation pull request
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BRANCH: ${{ steps.version.outputs.branch }}
+          CURRENT_VERSION: ${{ steps.version.outputs.current }}
+          REQUESTED_VERSION: ${{ steps.version.outputs.requested }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh auth status
+
+          TITLE="chore: prepare release v$REQUESTED_VERSION"
+          BODY="$(printf '%s\n' \
+            '## Release preparation' \
+            '' \
+            "- Previous project version: \`$CURRENT_VERSION\`" \
+            "- Proposed project version: \`$REQUESTED_VERSION\`" \
+            "- Intended release tag: \`$TAG\`" \
+            '- Base: latest `main` at workflow dispatch' \
+            '' \
+            '## Validation' \
+            '' \
+            '- Requested value matches `MAJOR.MINOR.PATCH`.' \
+            '- Requested version is greater than `pyproject.toml`.' \
+            '- No matching remote tag or GitHub Release exists.' \
+            '- `pyproject.toml` was updated and revalidated.' \
+            '' \
+            'Merging this PR only prepares version metadata. It does not create a tag or a GitHub Release.')"
+
+          PR_NUMBER="$(gh pr list --base main --head "$BRANCH" --state open \
+            --json number --jq '.[0].number')"
+          if [[ -n "$PR_NUMBER" ]]; then
+            gh pr edit "$PR_NUMBER" --title "$TITLE" --body "$BODY"
+            echo "Updated existing release-preparation PR #$PR_NUMBER."
+          else
+            gh pr create --base main --head "$BRANCH" --title "$TITLE" --body "$BODY"
+          fi

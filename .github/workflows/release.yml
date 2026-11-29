@@ -5,9 +5,10 @@ env:
   # dedicated dependency change after reviewing the generated output.
   GIT_CHANGELOG_VERSION: "2.6.3"
 
-# Tags are the authoritative release version source. Push vMAJOR.MINOR.PATCH
-# tags to generate the matching changelog entry and GitHub release. Manual
-# dispatch accepts an existing tag for retry/recovery; it does not mint tags.
+# Tags identify releases only after a reviewed version-preparation PR updates
+# pyproject.toml. The workflow verifies that tag and metadata agree before it
+# generates the matching changelog entry or GitHub Release. Manual dispatch
+# accepts an existing tag for retry/recovery; it does not mint tags.
 on:
   push:
     tags:
@@ -37,15 +38,22 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          ref: main
+          ref: ${{ github.ref }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
 
       - name: Resolve release tag
         id: version
         env:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          gh auth status
 
           if [[ "$EVENT_NAME" == "workflow_dispatch" && -n "$INPUT_VERSION" ]]; then
             TAG="$INPUT_VERSION"
@@ -65,15 +73,19 @@ jobs:
           fi
 
           git fetch origin "refs/tags/$TAG:refs/tags/$TAG"
+          git fetch origin main
+          if ! git merge-base --is-ancestor "$TAG^{commit}" origin/main; then
+            echo "❌ ERROR: Tag '$TAG' is not reachable from origin/main."
+            exit 1
+          fi
+          git show "$TAG:pyproject.toml" > "$RUNNER_TEMP/tag-pyproject.toml"
+          python scripts/release_version.py --pyproject \
+            "$RUNNER_TEMP/tag-pyproject.toml" verify-project "$VERSION"
+          git checkout main
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Resolved release version: $VERSION (tag: $TAG)"
           echo "Tag commit: $(git rev-list -n 1 "$TAG")"
-
-      - name: Set up Python
-        uses: actions/setup-python@v4
-        with:
-          python-version: "3.12"
 
       - name: Install git-changelog
         run: |
@@ -122,15 +134,27 @@ jobs:
       - name: Create GitHub Release
         id: release
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          gh auth status
           TAG="${{ steps.version.outputs.tag }}"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            RELEASE_URL="$(gh release view "$TAG" --json url --jq .url)"
+
+          set +e
+          RELEASE_JSON="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" 2>/tmp/release-lookup-error)"
+          RELEASE_STATUS=$?
+          set -e
+          if [[ "$RELEASE_STATUS" -eq 0 ]]; then
+            RELEASE_URL="$(printf '%s' "$RELEASE_JSON" | python -c 'import json,sys; print(json.load(sys.stdin)["html_url"])')"
             echo "Skip condition: GitHub Release $TAG already exists at $RELEASE_URL."
             echo "action=reused" >> "$GITHUB_OUTPUT"
           else
+            if ! rg -q 'HTTP 404|HTTP/2 404|HTTP/1\.1 404|Not Found \(HTTP 404\)' \
+              /tmp/release-lookup-error; then
+              cat /tmp/release-lookup-error >&2
+              echo "ERROR: unable to determine whether GitHub Release $TAG exists." >&2
+              exit 1
+            fi
             echo "Creating GitHub Release $TAG from LATEST_CHANGELOG.md."
             gh release create "$TAG" \
               --verify-tag \
