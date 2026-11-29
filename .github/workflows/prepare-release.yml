@@ -71,7 +71,7 @@ jobs:
             echo "ERROR: GitHub Release $TAG already exists." >&2
             exit 1
           fi
-          if ! rg -q 'HTTP 404|HTTP/2 404|HTTP/1\.1 404|Not Found \(HTTP 404\)' \
+          if ! grep -Eq 'HTTP 404|HTTP/2 404|HTTP/1\.1 404|Not Found \(HTTP 404\)' \
             /tmp/release-lookup-error; then
             cat /tmp/release-lookup-error >&2
             echo "ERROR: unable to determine whether GitHub Release $TAG exists." >&2

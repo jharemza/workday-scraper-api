@@ -52,6 +52,7 @@ def test_prepare_release_validates_metadata_and_fails_on_existing_release_state(
     )
     assert "RELEASE_STATUS" in validation
     assert "HTTP 404" in validation
+    assert "grep -Eq" in validation
     assert 'TAG_STATUS" -ne 2' in validation
     assert "git rev-parse origin/main" in validation
 

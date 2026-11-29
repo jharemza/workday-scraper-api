@@ -78,4 +78,5 @@ def test_release_workflow_uses_gh_token_and_only_creates_after_confirmed_404():
     assert release["env"]["GH_TOKEN"] == "${{ secrets.GITHUB_TOKEN }}"
     assert "gh auth status" in release["run"]
     assert "HTTP 404" in release["run"]
+    assert "grep -Eq" in release["run"]
     assert "gh release create" in release["run"]
