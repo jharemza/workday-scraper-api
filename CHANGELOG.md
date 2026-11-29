@@ -6,6 +6,31 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
 <!-- insertion marker -->
+## [v0.7.0](https://github.com/jharemza/workday-scraper-api/releases/tag/v0.7.0) - 2026-11-29
+
+<small>[Compare with v0.6.0](https://github.com/jharemza/workday-scraper-api/compare/v0.6.0...v0.7.0)</small>
+
+### Features
+
+- automate release version preparation ([e44109a](https://github.com/jharemza/workday-scraper-api/commit/e44109afa450e9be8623d21fdef10abea295b55b) by Jeremiah Haremza).
+- emit scraper run result metadata ([774dc7e](https://github.com/jharemza/workday-scraper-api/commit/774dc7efafa4d07561ff92dfb4d47dd5e5241014) by Jeremiah Haremza).
+
+### Bug Fixes
+
+- use portable release 404 checks ([df529c7](https://github.com/jharemza/workday-scraper-api/commit/df529c7fee9a65d0b46644d0472eafe94983be21) by Jeremiah Haremza).
+- reject unexpected release branch changes ([d3a6e45](https://github.com/jharemza/workday-scraper-api/commit/d3a6e4553d6c7b81a6a68c34548687caa7a2e2a6) by Jeremiah Haremza).
+- harden release workflow compatibility and auth ([35631ed](https://github.com/jharemza/workday-scraper-api/commit/35631ed25bb5a05798b78b55886762f418223194) by Jeremiah Haremza).
+- skip unused facet request for Citi ([7ff78c9](https://github.com/jharemza/workday-scraper-api/commit/7ff78c9fd830f1566f7547fedeb96b2579802659) by Jeremiah Haremza).
+- update coverage report and improve config loader import ([4504b2c](https://github.com/jharemza/workday-scraper-api/commit/4504b2cfa6702f639e170dfa2e3f18bd3e9f341f) by Jeremiah Haremza).
+
+### Chore
+
+- prepare release v0.7.0 ([bd0377f](https://github.com/jharemza/workday-scraper-api/commit/bd0377f6718ab58434a7e993aaf80da468fc33b3) by github-actions[bot]).
+
+### Docs
+
+- update changelog for v0.6.0 ([8d528df](https://github.com/jharemza/workday-scraper-api/commit/8d528dfdd983d44e810f6c642ceb4202549658cc) by github-actions[bot]).
+
 ## [v0.6.0](https://github.com/jharemza/workday-scraper-api/releases/tag/v0.6.0) - 2026-11-25
 
 <small>[Compare with v0.5.1](https://github.com/jharemza/workday-scraper-api/compare/v0.5.1...v0.6.0)</small>
