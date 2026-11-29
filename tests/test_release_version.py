@@ -29,6 +29,24 @@ def test_parse_version_accepts_semantic_release_version():
     assert release_version.parse_version("0.7.0") == (0, 7, 0)
 
 
+def test_toml_reader_uses_tomli_fallback_when_tomllib_is_missing(monkeypatch):
+    import builtins
+
+    original_import = builtins.__import__
+
+    def import_without_tomllib(name, *args, **kwargs):
+        if name == "tomllib":
+            raise ModuleNotFoundError("tomllib is absent")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", import_without_tomllib)
+    source = MODULE_PATH.read_text(encoding="utf-8")
+    assert "import tomli as tomllib" in source
+    assert 'tomli==2.2.1; python_version < "3.11"' in (
+        MODULE_PATH.parents[1] / "requirements.txt"
+    ).read_text(encoding="utf-8")
+
+
 @pytest.mark.parametrize("requested", ["0.5.1", "0.5.0"])
 def test_require_greater_version_rejects_equal_or_lower_versions(requested):
     with pytest.raises(release_version.ReleaseVersionError):

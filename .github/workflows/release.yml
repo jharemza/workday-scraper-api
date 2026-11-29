@@ -50,8 +50,10 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          gh auth status
 
           if [[ "$EVENT_NAME" == "workflow_dispatch" && -n "$INPUT_VERSION" ]]; then
             TAG="$INPUT_VERSION"
@@ -132,15 +134,27 @@ jobs:
       - name: Create GitHub Release
         id: release
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          gh auth status
           TAG="${{ steps.version.outputs.tag }}"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            RELEASE_URL="$(gh release view "$TAG" --json url --jq .url)"
+
+          set +e
+          RELEASE_JSON="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" 2>/tmp/release-lookup-error)"
+          RELEASE_STATUS=$?
+          set -e
+          if [[ "$RELEASE_STATUS" -eq 0 ]]; then
+            RELEASE_URL="$(printf '%s' "$RELEASE_JSON" | python -c 'import json,sys; print(json.load(sys.stdin)["html_url"])')"
             echo "Skip condition: GitHub Release $TAG already exists at $RELEASE_URL."
             echo "action=reused" >> "$GITHUB_OUTPUT"
           else
+            if ! rg -q 'HTTP 404|HTTP/2 404|HTTP/1\.1 404|Not Found \(HTTP 404\)' \
+              /tmp/release-lookup-error; then
+              cat /tmp/release-lookup-error >&2
+              echo "ERROR: unable to determine whether GitHub Release $TAG exists." >&2
+              exit 1
+            fi
             echo "Creating GitHub Release $TAG from LATEST_CHANGELOG.md."
             gh release create "$TAG" \
               --verify-tag \

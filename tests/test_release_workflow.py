@@ -66,5 +66,16 @@ def test_release_workflow_validates_tagged_project_metadata_before_release():
     assert checkout["with"]["ref"] == "${{ github.ref }}"
     assert 'git show "$TAG:pyproject.toml"' in resolve["run"]
     assert "scripts/release_version.py --pyproject" in resolve["run"]
-    assert 'git checkout main' in resolve["run"]
+    assert "git checkout main" in resolve["run"]
     assert "git merge-base --is-ancestor" in resolve["run"]
+    assert "GH_TOKEN" in resolve["env"]
+
+
+def test_release_workflow_uses_gh_token_and_only_creates_after_confirmed_404():
+    workflow = load_release_workflow()
+    release = workflow_step(workflow, "Create GitHub Release")
+
+    assert release["env"]["GH_TOKEN"] == "${{ secrets.GITHUB_TOKEN }}"
+    assert "gh auth status" in release["run"]
+    assert "HTTP 404" in release["run"]
+    assert "gh release create" in release["run"]
