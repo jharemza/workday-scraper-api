@@ -24,6 +24,7 @@ from app.scraper_pkg.institution_runner import (
     fetch_job_details,
 )
 import logging
+from datetime import datetime, timezone
 
 
 logger = logging.getLogger(__name__)
@@ -106,6 +107,7 @@ def run_scrape(companies=None):
        c. Fetch details only for inserted.
        d. Delete stale postings.
     """
+    started_at = datetime.now(timezone.utc).isoformat()
     # 1. Bootstrap DB
     init_db()
 
@@ -209,4 +211,10 @@ def run_scrape(companies=None):
         logger.info(summary)
 
     success = all(result["institution_complete"] for result in institution_results)
-    return {"success": success, "institutions": institution_results}
+    return {
+        "success": success,
+        "expected_institution_ids": targets,
+        "institutions": institution_results,
+        "started_at_utc": started_at,
+        "completed_at_utc": datetime.now(timezone.utc).isoformat(),
+    }

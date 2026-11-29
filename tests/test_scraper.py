@@ -1,6 +1,7 @@
 import app.db as db
 import app.config as config
 import pytest
+from datetime import datetime, timezone
 from app.scraper import run_scrape
 from app.scraper_pkg.institution_runner import (
     CollectionResult,
@@ -47,6 +48,16 @@ def make_job(req_id, workday_id=None):
         "salary_low": 50.0,
         "salary_high": 60.0,
     }
+
+
+def assert_utc_run_window(result):
+    started = datetime.fromisoformat(result.pop("started_at_utc"))
+    completed = datetime.fromisoformat(result.pop("completed_at_utc"))
+    assert started.tzinfo is not None
+    assert completed.tzinfo is not None
+    assert started.utcoffset() == timezone.utc.utcoffset(started)
+    assert completed.utcoffset() == timezone.utc.utcoffset(completed)
+    assert started <= completed
 
 
 def test_collect_listing_metadata(monkeypatch):
@@ -277,8 +288,10 @@ def test_run_scrape_db_ops(monkeypatch, tmp_path):
     first_result = run_scrape([inst_cfg["name"]])
     rows = db.get_jobs_by_company("Test")
     assert {r["job_req_id"] for r in rows} == {"REQ1", "REQ2"}
+    assert_utc_run_window(first_result)
     assert first_result == {
         "success": True,
+        "expected_institution_ids": ["Test"],
         "institutions": [
             {
                 "company": "Test",
@@ -335,8 +348,10 @@ def test_run_scrape_reports_collection_failure_as_unsuccessful(monkeypatch):
 
     result = run_scrape(["Test"])
 
+    assert_utc_run_window(result)
     assert result == {
         "success": False,
+        "expected_institution_ids": ["Test"],
         "institutions": [
             {
                 "company": "Test",
@@ -352,6 +367,43 @@ def test_run_scrape_reports_collection_failure_as_unsuccessful(monkeypatch):
             }
         ],
     }
+
+
+def test_run_scrape_preserves_complete_and_failed_provider_outcomes(monkeypatch):
+    configurations = [
+        {"name": "Healthy", "workday_url": "https://healthy.example/jobs"},
+        {"name": "Failed", "workday_url": "https://failed.example/jobs"},
+    ]
+    monkeypatch.setattr("app.scraper.init_db", lambda: None)
+    monkeypatch.setattr("app.scraper.load_institutions_config", lambda: configurations)
+    monkeypatch.setattr(
+        "app.scraper.collect_listing_metadata",
+        lambda cfg: CollectionResult(
+            (
+                CollectionStatus.VALID_EMPTY
+                if cfg["name"] == "Healthy"
+                else CollectionStatus.HTTP_FAILURE
+            ),
+            error=None if cfg["name"] == "Healthy" else "429",
+        ),
+    )
+    monkeypatch.setattr("app.scraper.get_existing_job_ids", lambda _company: set())
+    monkeypatch.setattr(
+        "app.scraper.apply_company_diff",
+        lambda _company, _jobs, _deleted: {"inserted": 0, "deleted": 0},
+    )
+
+    result = run_scrape()
+
+    assert_utc_run_window(result)
+    assert result["success"] is False
+    assert result["expected_institution_ids"] == ["Healthy", "Failed"]
+    outcomes = {outcome["company"]: outcome for outcome in result["institutions"]}
+    assert outcomes["Healthy"]["institution_complete"] is True
+    assert outcomes["Healthy"]["status"] == "complete"
+    assert outcomes["Failed"]["institution_complete"] is False
+    assert outcomes["Failed"]["status"] == "http_failure"
+    assert outcomes["Failed"]["error"] == "429"
 
 
 def test_run_scrape_reports_collection_exception_as_unsuccessful(monkeypatch):
