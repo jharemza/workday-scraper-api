@@ -101,8 +101,41 @@ jobs:
           # cannot write directly to main.
           if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
             git fetch origin "$BRANCH:refs/remotes/origin/$BRANCH"
-            EXISTING_VERSION="$(git show "origin/$BRANCH:pyproject.toml" \
-              | python -c 'import sys, tomllib; print(tomllib.loads(sys.stdin.read())["project"]["version"])')"
+            git diff --name-only "origin/main...origin/$BRANCH" > /tmp/release-branch-files
+            if [[ "$(cat /tmp/release-branch-files)" != "pyproject.toml" ]]; then
+              echo "ERROR: existing release branch contains unexpected changed files:" >&2
+              cat /tmp/release-branch-files >&2
+              exit 1
+            fi
+
+            git diff --unified=0 "origin/main...origin/$BRANCH" -- pyproject.toml \
+              > /tmp/release-branch-diff
+            if ! python - "$REQUESTED_VERSION" /tmp/release-branch-diff <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          requested, diff_path = sys.argv[1:]
+          diff = Path(diff_path).read_text(encoding="utf-8")
+          removed = re.findall(r'^-version\s*=\s*"([^"]+)"\s*$', diff, re.M)
+          added = re.findall(r'^\+version\s*=\s*"([^"]+)"\s*$', diff, re.M)
+          if len(removed) != 1 or added != [requested]:
+              raise SystemExit(
+                  "ERROR: existing pyproject.toml diff is not exactly one "
+                  "project.version replacement to the requested version."
+              )
+          PY
+            then
+              exit 1
+            fi
+
+            if [[ "$(git rev-list --count "origin/main..origin/$BRANCH")" -ne 1 ]]; then
+              echo "ERROR: existing release branch contains unexpected commits." >&2
+              exit 1
+            fi
+            git show "origin/$BRANCH:pyproject.toml" > /tmp/release-branch-pyproject.toml
+            EXISTING_VERSION="$(python scripts/release_version.py \
+              --pyproject /tmp/release-branch-pyproject.toml project-version)"
             if [[ "$EXISTING_VERSION" != "$REQUESTED_VERSION" ]]; then
               echo "ERROR: $BRANCH contains conflicting version $EXISTING_VERSION." >&2
               exit 1

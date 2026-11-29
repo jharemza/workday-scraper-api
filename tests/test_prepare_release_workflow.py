@@ -73,3 +73,18 @@ def test_prepare_release_reuses_one_branch_and_one_open_pull_request():
     assert "gh pr list --base main --head" in pull_request
     assert "gh pr edit" in pull_request
     assert "gh pr create --base main --head" in pull_request
+
+
+def test_existing_release_branch_is_checked_for_only_expected_version_change():
+    workflow = load_workflow()
+    branch = workflow_step(workflow, "Create or refresh release-preparation branch")[
+        "run"
+    ]
+
+    assert 'git diff --name-only "origin/main...origin/$BRANCH"' in branch
+    assert '!= "pyproject.toml"' in branch
+    assert "git diff --unified=0" in branch
+    assert "added != [requested]" in branch
+    assert "removed" in branch
+    assert 'git rev-list --count "origin/main..origin/$BRANCH"' in branch
+    assert "--force-with-lease=refs/heads/$BRANCH" in branch
